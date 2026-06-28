@@ -21,10 +21,7 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       workbox: {
-        // Only precache the files Vite actually emits
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-        globIgnores: ['**/node_modules/**/*', 'sw.js', 'workbox-*.js'],
-        // Runtime cache for CDN assets (mupdf, tesseract)
+        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/.*/i,
@@ -32,14 +29,6 @@ export default defineConfig({
             options: {
               cacheName: 'cdn-cache',
               expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 30 },
-            },
-          },
-          {
-            urlPattern: /^https:\/\/unpkg\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'cdn-cache-unpkg',
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 30 },
             },
           },
         ],
@@ -77,9 +66,5 @@ export default defineConfig({
         },
       },
     },
-  },
-
-  optimizeDeps: {
-    exclude: ['mupdf'],
   },
 })

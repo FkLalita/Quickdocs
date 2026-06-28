@@ -1,101 +1,106 @@
-// This file is served as-is from /public — never touched by Rollup.
-// It loads mupdf from a CDN at runtime inside the worker context.
+/* QuickDocs — MuPDF classic worker, served from /public, never bundled by Rollup */
+'use strict'
 
-let mupdfLib = null
+var mupdfLib = null
 
-async function getMupdf() {
-  if (mupdfLib) return mupdfLib
-  // Load from CDN — avoids Rollup entirely
-  // mupdf 1.24.x UMD build
-  importScripts('https://cdn.jsdelivr.net/npm/mupdf@1.24.2/dist/mupdf.js')
-  // After importScripts, mupdf is on globalThis
-  const lib = globalThis.mupdf
-  if (!lib) throw new Error('mupdf failed to load from CDN')
-  if (lib.ready) await lib.ready
-  mupdfLib = lib
-  return mupdfLib
+function getMupdf(cb) {
+  if (mupdfLib) { cb(null, mupdfLib); return }
+  try {
+    importScripts('https://cdn.jsdelivr.net/npm/mupdf@1.24.2/dist/mupdf.js')
+    var lib = globalThis.mupdf || globalThis.Module
+    if (!lib) throw new Error('mupdf not found on globalThis after importScripts')
+    // mupdf 1.24.x exposes a ready promise on some builds, callback on others
+    if (lib.ready && typeof lib.ready.then === 'function') {
+      lib.ready.then(function(resolved) {
+        mupdfLib = resolved || lib
+        cb(null, mupdfLib)
+      }).catch(function(e) { cb(e) })
+    } else {
+      mupdfLib = lib
+      cb(null, mupdfLib)
+    }
+  } catch(e) {
+    cb(e)
+  }
 }
 
 function toU8(buf) {
   if (buf instanceof Uint8Array) return buf
   if (buf instanceof ArrayBuffer) return new Uint8Array(buf)
-  if (typeof buf === 'object') {
-    const vals = Object.values(buf)
-    const out  = new Uint8Array(vals.length)
-    vals.forEach((v, i) => { out[i] = Number(v) })
+  if (typeof buf === 'object' && buf !== null) {
+    var vals = Object.values(buf)
+    var out  = new Uint8Array(vals.length)
+    for (var i = 0; i < vals.length; i++) out[i] = Number(vals[i])
     return out
   }
   return new Uint8Array(buf)
 }
 
 function openDoc(lib, buffer) {
-  const data = toU8(buffer)
-  return lib.Document.openDocument(data, 'application/pdf')
+  return lib.Document.openDocument(toU8(buffer), 'application/pdf')
 }
 
-async function renderPage({ buffer, pageIndex, scale }) {
-  scale = scale || 1.5
-  const lib    = await getMupdf()
-  const doc    = openDoc(lib, buffer)
-  const page   = doc.loadPage(pageIndex)
-  const matrix = lib.Matrix.scale(scale, scale)
-  const pixmap = page.toPixmap(matrix, lib.ColorSpace.DeviceRGB, false, true)
-  const png    = pixmap.asPNG()
-  pixmap.destroy(); page.destroy(); doc.destroy()
-  return png.buffer
-}
+function handleOp(op, payload, cb) {
+  getMupdf(function(err, lib) {
+    if (err) { cb(err); return }
+    try {
+      if (op === 'renderPage') {
+        var scale  = payload.scale || 1.5
+        var doc    = openDoc(lib, payload.buffer)
+        var page   = doc.loadPage(payload.pageIndex || 0)
+        var matrix = lib.Matrix.scale(scale, scale)
+        var pixmap = page.toPixmap(matrix, lib.ColorSpace.DeviceRGB, false, true)
+        var png    = pixmap.asPNG()
+        pixmap.destroy(); page.destroy(); doc.destroy()
+        cb(null, png.buffer)
 
-async function pageCount({ buffer }) {
-  const lib   = await getMupdf()
-  const doc   = openDoc(lib, buffer)
-  const count = doc.countPages()
-  doc.destroy()
-  return count
-}
+      } else if (op === 'pageCount') {
+        var doc2   = openDoc(lib, payload.buffer)
+        var count  = doc2.countPages()
+        doc2.destroy()
+        cb(null, count)
 
-async function toImages({ buffer, scale }) {
-  scale = scale || 1.5
-  const lib     = await getMupdf()
-  const doc     = openDoc(lib, buffer)
-  const count   = doc.countPages()
-  const results = []
-  const matrix  = lib.Matrix.scale(scale, scale)
-  for (let i = 0; i < count; i++) {
-    const page   = doc.loadPage(i)
-    const pixmap = page.toPixmap(matrix, lib.ColorSpace.DeviceRGB, false, true)
-    results.push(pixmap.asPNG().buffer)
-    pixmap.destroy()
-    page.destroy()
-  }
-  doc.destroy()
-  return results
-}
+      } else if (op === 'toImages') {
+        var scale2  = payload.scale || 1.5
+        var doc3    = openDoc(lib, payload.buffer)
+        var count2  = doc3.countPages()
+        var results = []
+        var matrix2 = lib.Matrix.scale(scale2, scale2)
+        for (var i = 0; i < count2; i++) {
+          var pg  = doc3.loadPage(i)
+          var pxm = pg.toPixmap(matrix2, lib.ColorSpace.DeviceRGB, false, true)
+          results.push(pxm.asPNG().buffer)
+          pxm.destroy(); pg.destroy()
+        }
+        doc3.destroy()
+        cb(null, results)
 
-async function compressImage({ buffer, quality }) {
-  quality = quality || 75
-  const lib    = await getMupdf()
-  const data   = toU8(buffer)
-  const img    = lib.Image.fromBuffer(data)
-  const pixmap = img.toPixmap()
-  const jpeg   = pixmap.asJPEG(quality, false)
-  pixmap.destroy()
-  img.destroy()
-  return jpeg.buffer
-}
+      } else if (op === 'compressImage') {
+        var data   = toU8(payload.buffer)
+        var img    = lib.Image.fromBuffer(data)
+        var pxm2   = img.toPixmap()
+        var jpeg   = pxm2.asJPEG(payload.quality || 75, false)
+        pxm2.destroy(); img.destroy()
+        cb(null, jpeg.buffer)
 
-self.onmessage = async function(e) {
-  const { id, op, payload } = e.data
-  try {
-    let result
-    switch (op) {
-      case 'renderPage':    result = await renderPage(payload);    break
-      case 'pageCount':     result = await pageCount(payload);     break
-      case 'toImages':      result = await toImages(payload);      break
-      case 'compressImage': result = await compressImage(payload); break
-      default: throw new Error('Unknown op: ' + op)
+      } else {
+        cb(new Error('Unknown op: ' + op))
+      }
+    } catch(e2) {
+      cb(e2)
     }
-    self.postMessage({ id, ok: true, result })
-  } catch (err) {
-    self.postMessage({ id, ok: false, error: err.message })
-  }
+  })
+}
+
+self.onmessage = function(e) {
+  var id      = e.data.id
+  var op      = e.data.op
+  var payload = e.data.payload
+  handleOp(op, payload, function(err, result) {
+    if (err) {
+      self.postMessage({ id: id, ok: false, error: err.message })
+    } else {
+      self.postMessage({ id: id, ok: true, result: result })
+    }
+  })
 }
