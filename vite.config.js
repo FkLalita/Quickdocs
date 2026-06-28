@@ -37,38 +37,13 @@ export default defineConfig({
   ],
   build: {
     rollupOptions: {
-      external: ['mupdf', 'node:fs', 'node:module', 'fs', 'module'],
-      output: {
-        globals: {
-          mupdf: 'mupdf',
-        },
-      },
-    },
-    commonjsOptions: {
-      include: [/node_modules/],
-      transformMixedEsModules: true,
+      external: ['mupdf', 'node:fs', 'node:module'],
     },
   },
   worker: {
     format: 'es',
-    rollupOptions: {
-      external: ['mupdf', 'node:fs', 'node:module', 'fs', 'module'],
-    },
   },
   optimizeDeps: {
     exclude: ['mupdf'],
-    include: [],
-  },
-  resolve: {
-    alias: {
-      'node:fs': false,
-      'node:module': false,
-      'fs': false,
-      'module': false,
-    },
-  },
-  define: {
-    'process.env': {},
-    'global': 'globalThis',
   },
 })
