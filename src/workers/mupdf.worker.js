@@ -1,5 +1,5 @@
-
 import * as mupdf from 'mupdf'
+
 
 let mupdfReady = false
 
