@@ -26,9 +26,7 @@ import { safeBuffer } from '../hooks/useSafeBuffer'
 
 // ── Worker factories ───────────────────────────────────────────────────────────
 
-  new Worker(new URL('../workers/pdflib.worker.js', import.meta.url), { type: 'module' })
-const MupdfWorker = () =>
-  new Worker(new URL('../workers/mupdf.worker.js', import.meta.url), { type: 'module' })
+  new Worker('/workers/mupdf.worker.js')
 
 // ── Tool registry ─────────────────────────────────────────────────────────────
 const TOOLS = [
