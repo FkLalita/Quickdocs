@@ -75,7 +75,7 @@ export default function Editor() {
   }, [])
 
   const pdflibWorker = useWorker(() => new Worker(new URL("../workers/pdflib.worker.js", import.meta.url), { type: "module" }))
-  const mupdfWorker = useWorker(/workers/mupdf.worker.js)
+  const mupdfWorker = useWorker(() => new Worker("/workers/mupdf.worker.js"))
 
   const [pdfBytes, setPdfBytes] = useState(null)
   const [history, setHistory] = useState([])
