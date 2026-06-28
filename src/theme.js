@@ -1,0 +1,95 @@
+export const THEMES = {
+  dark: {
+    bg: '#0a0a0a',
+    surface: '#111111',
+    surfaceHover: '#1a1a1a',
+    border: '#2a2a2a',
+    text: '#f0f0f0',
+    textMuted: '#888888',
+    textSubtle: '#555555',
+    accent: '#0066ff',
+    accentHover: '#0052cc',
+    accentText: '#ffffff',
+    danger: '#ff3b3b',
+    success: '#00c875',
+    warning: '#ffaa00',
+    overlay: 'rgba(0,0,0,0.7)',
+    shadow: '0 4px 24px rgba(0,0,0,0.5)',
+    panelBg: '#111111',
+    chipBg: '#1a1a1a',
+    chipBorder: '#2a2a2a',
+    inputBg: '#0a0a0a',
+    scrollbar: '#2a2a2a',
+    scrollbarHover: '#444444',
+  },
+  light: {
+    bg: '#fafafa',
+    surface: '#ffffff',
+    surfaceHover: '#f5f5f5',
+    border: '#e5e5e5',
+    text: '#111111',
+    textMuted: '#666666',
+    textSubtle: '#aaaaaa',
+    accent: '#0066ff',
+    accentHover: '#0052cc',
+    accentText: '#ffffff',
+    danger: '#d32f2f',
+    success: '#2e7d32',
+    warning: '#f57c00',
+    overlay: 'rgba(0,0,0,0.4)',
+    shadow: '0 4px 24px rgba(0,0,0,0.12)',
+    panelBg: '#ffffff',
+    chipBg: '#f0f0f0',
+    chipBorder: '#e5e5e5',
+    inputBg: '#fafafa',
+    scrollbar: '#e5e5e5',
+    scrollbarHover: '#cccccc',
+  },
+}
+
+export const FONT = {
+  family: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif",
+  mono: "'SF Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace",
+  size: {
+    xs: '11px',
+    sm: '13px',
+    base: '14px',
+    md: '15px',
+    lg: '17px',
+    xl: '20px',
+    '2xl': '24px',
+    '3xl': '30px',
+  },
+  weight: {
+    normal: 400,
+    medium: 500,
+    semibold: 600,
+    bold: 700,
+  },
+}
+
+export const RADIUS = {
+  sm: '6px',
+  md: '10px',
+  lg: '14px',
+  xl: '20px',
+  full: '9999px',
+}
+
+export const SPACING = {
+  1: '4px',
+  2: '8px',
+  3: '12px',
+  4: '16px',
+  5: '20px',
+  6: '24px',
+  8: '32px',
+  10: '40px',
+  12: '48px',
+}
+
+export const TRANSITION = {
+  fast: 'all 0.12s ease',
+  base: 'all 0.2s ease',
+  slow: 'all 0.35s ease',
+}
