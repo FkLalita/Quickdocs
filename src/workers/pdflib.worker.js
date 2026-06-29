@@ -153,15 +153,42 @@ async function embedSignature({ buffer, signatureDataUrl, pageIndex, x, y, width
 }
 
 async function editText({ buffer, edits }) {
-  const doc  = await loadDoc(buffer)
-  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const doc   = await loadDoc(buffer)
+  const font  = await doc.embedFont(StandardFonts.Helvetica)
   const pages = doc.getPages()
+
   for (const edit of edits) {
     const page = pages[edit.pageIndex]
-    page.drawRectangle({ x: edit.x, y: edit.y, width: edit.width, height: edit.height, color: rgb(1,1,1) })
-    const { r, g, b } = hexToRgb(edit.fontColor)
-    page.drawText(edit.newText, { x: edit.x, y: edit.y + 2, size: edit.fontSize || 12, font, color: rgb(r,g,b) })
+
+    // pdfBaseline = exact y from viewport.convertToPdfPoint — no math needed
+    const x         = edit.pdfX
+    const y         = edit.pdfBaseline           // baseline from bottom, PDF space
+    const fontSize  = edit.pdfFontSize || 12
+    const rectH     = (edit.pdfHeight  || fontSize) * 1.4
+    const rectW     = (edit.pdfWidth   || 100) + 8
+    const rectY     = y - (rectH * 0.25)         // cover descenders too
+
+    // White out original text
+    page.drawRectangle({
+      x:      x - 1,
+      y:      rectY,
+      width:  rectW,
+      height: rectH,
+      color:  rgb(1, 1, 1),
+    })
+
+    const { r, g, b } = hexToRgb(edit.fontColor || '#000000')
+
+    // Draw new text — y is the baseline, exactly where original was
+    page.drawText(edit.newText, {
+      x,
+      y,
+      size:  fontSize,
+      font,
+      color: rgb(r, g, b),
+    })
   }
+
   return saveDoc(doc)
 }
 

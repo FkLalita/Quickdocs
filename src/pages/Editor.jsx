@@ -11,15 +11,11 @@ import MergePanel from '../components/tools/MergePanel'
 import { useLocation } from 'react-router-dom'
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { useDropzone } from 'react-dropzone'
-import {
-  Upload, Sun, Moon, Undo2, Download,
-  FileText, Scissors, RotateCw, Droplets, Hash, PenTool,
-  Lock, Unlock, Image, ScanText, Camera, Minimize2,
-  QrCode, AlignLeft, Layers
-} from 'lucide-react'
+import { AlignLeft, Camera, CheckCircle, Download, Droplets, FileText, Hash, Image, Layers, Lock, Minimize2, Moon, PenTool, QrCode, RotateCw, ScanText, Scissors, Sun, Undo2, Unlock, Upload, X } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 import { useIsMobile } from '../hooks/useMediaQuery'
 import PdfViewer from '../components/PdfViewer'
+import PdfTextEditor from '../components/PdfTextEditor'
 import ToolPanel from '../components/ToolPanel'
 import { useWorker } from '../hooks/useWorker'
 import { safeBuffer } from '../hooks/useSafeBuffer'
@@ -84,7 +80,8 @@ export default function Editor() {
   const [busyMsg, setBusyMsg] = useState('')
   const [opQueue, setOpQueue] = useState([])
   const [activePanel, setActivePanel] = useState(null)
-  const [textEdits, setTextEdits] = useState({})
+  const [textEdits,  setTextEdits]  = useState({})
+  const [editTextMode, setEditTextMode] = useState(false)
 
   const viewerRef = useRef(null)
   const activeTool = TOOLS.find(t => t.id === activePanel)
@@ -425,6 +422,7 @@ export default function Editor() {
                 style={s.toolBtn(activePanel === tool.id)}
                 onClick={() => {
                   if (!pdfBytes && tool.id !== 'imageToPdf' && tool.id !== 'passport') return
+                  if (tool.id === 'editText') { setEditTextMode(true); return }
                   if (!tool.ownPage) openPanel(tool.id)
                 }}
                 disabled={busy}
@@ -489,16 +487,112 @@ export default function Editor() {
                 : { val, meta }
               setTextEdits(prev => ({ ...prev, [key]: stored }))
             }}
-            readOnly={activePanel !== 'editText'}
+            readOnly={!editTextMode}
           />
         )}
 
         {/* Op queue */}
-        {opQueue.length > 0 && (
+        {opQueue.length > 0 && !editTextMode && (
           <div style={s.opQueue}>
             {opQueue.map(op => (
               <span key={op.id} style={s.chip}>{op.label}</span>
             ))}
+          </div>
+        )}
+
+        {/* Floating edit bar — appears when text edit mode is active */}
+        {editTextMode && (
+          <div style={{
+            position:       'fixed',
+            bottom:         0,
+            left:           0,
+            right:          0,
+            background:     colors.surface,
+            borderTop:      `2px solid ${colors.accent}`,
+            padding:        `${spacing[3]} ${spacing[4]}`,
+            display:        'flex',
+            alignItems:     'center',
+            gap:            spacing[3],
+            zIndex:         200,
+            boxShadow:      '0 -4px 24px rgba(0,0,0,0.18)',
+            paddingBottom:  'calc(env(safe-area-inset-bottom) + 12px)',
+          }}>
+            <div style={{ flex: 1 }}>
+              <span style={{ fontSize: font.size.base, color: colors.text, fontWeight: font.weight.semibold }}>
+                Text Edit Mode
+              </span>
+              {Object.keys(textEdits).length > 0 && (
+                <span style={{ marginLeft: spacing[2], fontSize: font.size.sm, color: colors.accent }}>
+                  {Object.keys(textEdits).length} change{Object.keys(textEdits).length > 1 ? 's' : ''}
+                </span>
+              )}
+            </div>
+
+            <button
+              style={{
+                background:   'none',
+                border:       `1px solid ${colors.border}`,
+                color:        colors.textMuted,
+                borderRadius: radius.md,
+                minHeight:    '44px',
+                padding:      `0 ${spacing[4]}`,
+                fontSize:     font.size.base,
+                fontFamily:   font.family,
+                cursor:       'pointer',
+                display:      'flex',
+                alignItems:   'center',
+                gap:          spacing[2],
+              }}
+              onClick={() => {
+                setTextEdits({})
+                setEditTextMode(false)
+              }}
+            >
+              <X size={16} /> Discard
+            </button>
+
+            <button
+              style={{
+                background:   Object.keys(textEdits).length > 0 ? colors.accent : colors.border,
+                border:       'none',
+                color:        '#fff',
+                borderRadius: radius.md,
+                minHeight:    '44px',
+                padding:      `0 ${spacing[4]}`,
+                fontSize:     font.size.base,
+                fontFamily:   font.family,
+                fontWeight:   font.weight.semibold,
+                cursor:       Object.keys(textEdits).length > 0 ? 'pointer' : 'not-allowed',
+                display:      'flex',
+                alignItems:   'center',
+                gap:          spacing[2],
+              }}
+              disabled={busy || Object.keys(textEdits).length === 0}
+              onClick={() => {
+                const edits = Object.entries(textEdits).map(([key, stored]) => {
+                  const [pageIndex] = key.split(':').map(Number)
+                  const meta = typeof stored === 'object' ? stored.meta : {}
+                  const val  = typeof stored === 'object' ? stored.val  : stored
+                  return {
+                    pageIndex,
+                    x:         meta.x        || 0,
+                    y:         meta.y        || 0,
+                    width:     meta.w        || meta.width  || 100,
+                    height:    meta.h        || meta.height || 20,
+                    newText:   val,
+                    fontSize:  meta.fs       || meta.fontSize || 12,
+                    fontColor: '#000000',
+                  }
+                })
+                if (!edits.length) return
+                runOp('editText', { edits }, `Edit text (${edits.length} block${edits.length > 1 ? 's' : ''})`)
+                setTextEdits({})
+                setEditTextMode(false)
+              }}
+            >
+              <CheckCircle size={16} />
+              Apply {Object.keys(textEdits).length > 0 ? `(${Object.keys(textEdits).length})` : ''}
+            </button>
           </div>
         )}
 
@@ -521,11 +615,13 @@ export default function Editor() {
         {activePanel && (
           <ActiveToolContent
             toolId={activePanel}
-            runSplit={runSplit}
-            pdfBytes={pdfBytes}
             fileName={fileName}
+            pdfBytes={pdfBytes}
             runOp={runOp}
+            runSplit={runSplit}
             busy={busy}
+            editTextMode={editTextMode}
+            setEditTextMode={setEditTextMode}
             textEdits={textEdits}
             setTextEdits={setTextEdits}
             pdflibWorker={pdflibWorker}
@@ -554,11 +650,12 @@ export default function Editor() {
 // ── ActiveToolContent (same switch, now passes isMobile) ──────────────────────
 function ActiveToolContent({
   toolId, pdfBytes, fileName, runOp, runSplit, busy,
+  editTextMode, setEditTextMode,
   textEdits, setTextEdits,
   mupdfWorker, onClose,
   colors, font, radius, spacing, transition, isMobile,
 }) {
-  const shared = { pdfBytes, runOp, runSplit, busy, onClose, colors, font, radius, spacing, transition, isMobile }
+  const shared = { pdfBytes, runOp, runSplit, busy, onClose, colors, font, radius, spacing, transition, isMobile, editTextMode, setEditTextMode }
 
   switch (toolId) {
     case 'merge': return <MergePanel         {...shared} fileName={fileName} />
@@ -569,7 +666,7 @@ function ActiveToolContent({
     case 'sign': return <SignPanel          {...shared} />
     case 'protect': return <ProtectPanel       {...shared} />
     case 'unlock': return <UnlockPanel        {...shared} />
-    case 'editText': return <EditTextPanel      {...shared} textEdits={textEdits} setTextEdits={setTextEdits} />
+    case 'editText': return <EditTextPanel pdfBytes={pdfBytes} runOp={runOp} busy={busy} textEdits={textEdits} setTextEdits={setTextEdits} editTextMode={editTextMode} setEditTextMode={setEditTextMode} onClose={onClose} colors={colors} font={font} radius={radius} spacing={spacing} />
     case 'imageToPdf': return <ImageToPdfPanel    {...shared} />
     case 'pdfToImages': return <PdfToImagesPanel pdfBytes={pdfBytes} mupdfWorker={mupdfWorker} busy={busy} colors={colors} font={font} radius={radius} spacing={spacing} />
     case 'imageCompress': return <ImageCompressPanel mupdfWorker={mupdfWorker} colors={colors} font={font} radius={radius} spacing={spacing} />

@@ -2,399 +2,273 @@ import {
   useEffect, useRef, useState, useCallback, forwardRef, useImperativeHandle
 } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
-import { safeBuffer } from '../hooks/useSafeBuffer'
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 import { useIsMobile } from '../hooks/useMediaQuery'
+import { safeBuffer } from '../hooks/useSafeBuffer'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl
 
 const MIN_SCALE = 0.4
 const MAX_SCALE = 3.0
 const SCALE_STEP = 0.2
-const THUMBNAIL_SCALE = 0.18
 
 const PdfViewer = forwardRef(function PdfViewer(
-  { pdfBytes, textEdits = [], onTextEditChange, readOnly = false },
+  { pdfBytes, textEdits, onTextEditChange, readOnly },
   ref
 ) {
+  textEdits = textEdits || {}
+  readOnly  = readOnly === true || readOnly === 1 ? true : !readOnly ? false : Boolean(readOnly && readOnly !== 'false')
+
   const { colors, font, radius, spacing, transition } = useTheme()
   const isMobile = useIsMobile()
 
-  const [pdfDoc, setPdfDoc] = useState(null)
-  const [pageCount, setPageCount] = useState(0)
+  const [pdfDoc,      setPdfDoc]      = useState(null)
+  const [pageCount,   setPageCount]   = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
-  const [scale, setScale] = useState(isMobile ? 1.0 : 1.2)
-  const [thumbnails, setThumbnails] = useState([])
-  const [textLayer, setTextLayer] = useState([])
+  const [scale,       setScale]       = useState(1.2)
+  const [thumbnails,  setThumbnails]  = useState([])
+  const [textItems,   setTextItems]   = useState([])
+  const [canvasW,     setCanvasW]     = useState(0)
+  const [canvasH,     setCanvasH]     = useState(0)
 
-  const mainCanvasRef = useRef(null)
-  const renderTaskRef = useRef(null)
-  const thumbCanvasRef = useRef(document.createElement('canvas'))
+  const canvasRef      = useRef(null)
+  const renderTaskRef  = useRef(null)
+  const thumbCanvas    = useRef(document.createElement('canvas'))
 
   useImperativeHandle(ref, () => ({
-    goToPage: (n) => setCurrentPage(Math.max(1, Math.min(n, pageCount))),
-    getPageCount: () => pageCount,
-    getCurrentPage: () => currentPage,
+    goToPage:       n  => setCurrentPage(Math.max(1, Math.min(n, pageCount))),
+    getPageCount:   ()  => pageCount,
+    getCurrentPage: ()  => currentPage,
   }), [pageCount, currentPage])
 
-  // ── Load PDF ──────────────────────────────────────────────────────────────
+  // Load PDF
   useEffect(() => {
     if (!pdfBytes) return
-    let cancelled = false
-    const load = async () => {
-      const data = safeBuffer(pdfBytes)
-      const doc = await pdfjsLib.getDocument({ data: data }).promise
-      if (cancelled) return
+    let dead = false
+    pdfjsLib.getDocument({ data: safeBuffer(pdfBytes) }).promise.then(doc => {
+      if (dead) return
       setPdfDoc(doc)
       setPageCount(doc.numPages)
       setCurrentPage(1)
       setThumbnails([])
-      if (!isMobile) generateThumbnails(doc)
-    }
-    load().catch(console.error)
-    return () => { cancelled = true }
-  }, [pdfBytes, isMobile])
+      setTextItems([])
+      if (!isMobile) makeThumbs(doc)
+    }).catch(console.error)
+    return () => { dead = true }
+  }, [pdfBytes])
 
-  // ── Generate thumbnails (desktop only) ───────────────────────────────────
-  const generateThumbnails = useCallback(async (doc) => {
-    const tc = thumbCanvasRef.current
+  // Thumbnails
+  const makeThumbs = useCallback(async (doc) => {
+    const tc   = thumbCanvas.current
     const list = []
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i)
-      const vp = page.getViewport({ scale: THUMBNAIL_SCALE })
-      tc.width = vp.width
-      tc.height = vp.height
+      const vp   = page.getViewport({ scale: 0.18 })
+      tc.width   = vp.width
+      tc.height  = vp.height
       await page.render({ canvasContext: tc.getContext('2d'), viewport: vp }).promise
       list.push({ pageNum: i, dataUrl: tc.toDataURL() })
       setThumbnails([...list])
     }
   }, [])
 
-  // ── Render main page ──────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!pdfDoc) return
-    let cancelled = false
-
-    const render = async () => {
-      if (renderTaskRef.current) {
-        renderTaskRef.current.cancel()
-        renderTaskRef.current = null
-      }
-      const page = await pdfDoc.getPage(currentPage)
-      const viewport = page.getViewport({ scale })
-      const canvas = mainCanvasRef.current
-      if (!canvas || cancelled) return
-      canvas.width = viewport.width
-      canvas.height = viewport.height
-      const task = page.render({ canvasContext: canvas.getContext('2d'), viewport })
-      renderTaskRef.current = task
-      try {
-        await task.promise
-      } catch (e) {
-        if (e?.name !== 'RenderingCancelledException') throw e
-      }
-      if (cancelled) return
-
-      if (!readOnly) {
-        const textContent = await page.getTextContent()
-        const items = textContent.items.map(item => {
-          const tx = pdfjsLib.Util.transform(viewport.transform, item.transform)
-          return {
-            str: item.str,
-            x: tx[4],
-            y: tx[5] - item.height * scale,
-            width: item.width * scale,
-            height: item.height * scale,
-            fontSize: item.height * scale,
-          }
-        })
-        setTextLayer(items)
-      }
-    }
-
-    render().catch(console.error)
-    return () => { cancelled = true }
-  }, [pdfDoc, currentPage, scale, readOnly])
-
-  // ── Fit-to-width on mobile when PDF first loads ───────────────────────────
+  // Fit to width on mobile
   useEffect(() => {
     if (!pdfDoc || !isMobile) return
     pdfDoc.getPage(1).then(page => {
       const vp = page.getViewport({ scale: 1 })
-      const screenWidth = window.innerWidth
-      const fitScale = screenWidth / vp.width
-      setScale(parseFloat(fitScale.toFixed(2)))
+      setScale(parseFloat((window.innerWidth / vp.width).toFixed(2)))
     })
   }, [pdfDoc, isMobile])
 
-  const zoomIn = () => setScale(s => Math.min(MAX_SCALE, +(s + SCALE_STEP).toFixed(2)))
+  // Render page + build text items
+  useEffect(() => {
+    if (!pdfDoc) return
+    let dead = false
+
+    const go = async () => {
+      if (renderTaskRef.current) {
+        renderTaskRef.current.cancel()
+        renderTaskRef.current = null
+      }
+
+      const page     = await pdfDoc.getPage(currentPage)
+      const vp       = page.getViewport({ scale })
+      const canvas   = canvasRef.current
+      if (!canvas || dead) return
+
+      canvas.width  = vp.width
+      canvas.height = vp.height
+      setCanvasW(vp.width)
+      setCanvasH(vp.height)
+
+      const task = page.render({ canvasContext: canvas.getContext('2d'), viewport: vp })
+      renderTaskRef.current = task
+      try { await task.promise } catch (e) {
+        if (e && e.name === 'RenderingCancelledException') return
+        throw e
+      }
+      if (dead) return
+
+      // Build text items in canvas pixel coordinates
+      const content = await page.getTextContent()
+      const items   = []
+      for (const item of content.items) {
+        if (!item.str || !item.str.trim()) continue
+        // Transform from PDF space to canvas pixel space
+        const t = pdfjsLib.Util.transform(vp.transform, item.transform)
+        // t[4]=x, t[5]=y of the baseline in canvas coords (y down from top)
+        const fw = Math.abs(item.width  * scale)
+        const fh = Math.abs(item.height * scale)
+        if (fw < 2 || fh < 2) continue
+        items.push({
+          str:    item.str,
+          x:      Math.round(t[4]),
+          y:      Math.round(t[5] - fh),   // top of glyph
+          w:      Math.round(fw) + 8,
+          h:      Math.round(fh) + 4,
+          fs:     Math.max(Math.round(item.height * scale), 10),
+        })
+      }
+      setTextItems(items)
+    }
+
+    go().catch(console.error)
+    return () => { dead = true }
+  }, [pdfDoc, currentPage, scale])
+
+  const zoomIn  = () => setScale(s => Math.min(MAX_SCALE, +(s + SCALE_STEP).toFixed(2)))
   const zoomOut = () => setScale(s => Math.max(MIN_SCALE, +(s - SCALE_STEP).toFixed(2)))
 
-  // ── Styles ────────────────────────────────────────────────────────────────
-  const s = {
-    root: {
-      display: 'flex',
-      height: '100%',
-      background: colors.bg,
-      fontFamily: font.family,
-      overflow: 'hidden',
-    },
-
-    // Thumbnail sidebar — hidden on mobile
-    sidebar: {
-      display: isMobile ? 'none' : 'flex',
-      width: '112px',
-      minWidth: '112px',
-      background: colors.surface,
-      borderRight: `1px solid ${colors.border}`,
-      overflowY: 'auto',
-      flexDirection: 'column',
-      gap: spacing[2],
-      padding: spacing[2],
-    },
-
-    thumb: (active) => ({
-      cursor: 'pointer',
-      borderRadius: radius.sm,
-      border: `2px solid ${active ? colors.accent : colors.border}`,
-      overflow: 'hidden',
-      transition: transition.fast,
-      background: colors.bg,
-      position: 'relative',
-    }),
-    thumbImg: { width: '100%', display: 'block' },
-    thumbLabel: {
-      position: 'absolute',
-      bottom: 0,
-      left: 0,
-      right: 0,
-      textAlign: 'center',
-      fontSize: font.size.xs,
-      color: colors.textMuted,
-      background: colors.overlay,
-      padding: '2px 0',
-    },
-
-    main: {
-      flex: 1,
-      display: 'flex',
-      flexDirection: 'column',
-      overflow: 'hidden',
-      minWidth: 0,
-    },
-
-    toolbar: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: spacing[2],
-      padding: isMobile
-        ? `0 ${spacing[3]}`
-        : `0 ${spacing[4]}`,
-      height: '48px',
-      background: colors.surface,
-      borderBottom: `1px solid ${colors.border}`,
-      flexShrink: 0,
-      overflowX: 'auto',
-      scrollbarWidth: 'none',
-    },
-
-    // All toolbar buttons: 44×44 min touch target
-    iconBtn: {
-      background: 'none',
-      border: 'none',
-      cursor: 'pointer',
-      color: colors.text,
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      minWidth: '44px',
-      height: '44px',
-      borderRadius: radius.sm,
-      transition: transition.fast,
-      flexShrink: 0,
-    },
-
-    pageInput: {
-      width: '48px',
-      textAlign: 'center',
-      background: colors.inputBg,
-      border: `1px solid ${colors.border}`,
-      color: colors.text,
-      borderRadius: radius.sm,
-      // 16px prevents iOS zoom
-      fontSize: '16px',
-      fontFamily: font.family,
-      height: '36px',
-      padding: `0 ${spacing[1]}`,
-    },
-
-    pageOf: {
-      fontSize: font.size.base,
-      color: colors.textMuted,
-      whiteSpace: 'nowrap',
-      flexShrink: 0,
-    },
-
-    scaleLabel: {
-      fontSize: font.size.base,
-      color: colors.textMuted,
-      minWidth: '44px',
-      textAlign: 'center',
-      flexShrink: 0,
-    },
-
-    canvasWrapper: {
-      flex: 1,
-      overflow: 'auto',
-      display: 'flex',
-      justifyContent: 'center',
-      alignItems: 'flex-start',
-      // No side padding on mobile — PDF fills full width
-      padding: isMobile ? 0 : spacing[6],
-      background: colors.bg,
-      position: 'relative',
-      WebkitOverflowScrolling: 'touch',
-    },
-
-    canvasContainer: {
-      position: 'relative',
-      boxShadow: isMobile ? 'none' : colors.shadow,
-      lineHeight: 0,
-      // On mobile let canvas determine its own width
-      width: isMobile ? '100%' : 'auto',
-    },
-
-    canvas: {
-      display: 'block',
-      // Fill container width on mobile
-      width: isMobile ? '100%' : undefined,
-      height: isMobile ? 'auto' : undefined,
-    },
-
-    textOverlay: {
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      pointerEvents: readOnly ? 'none' : 'auto',
-    },
-
-    textItem: (item) => ({
-      position: 'absolute',
-      left: `${item.x}px`,
-      top: `${item.y}px`,
-      width: `${item.width}px`,
-      minHeight: `${item.height}px`,
-      // Minimum 16px to prevent iOS zoom, but respect larger sizes
-      fontSize: `${Math.max(16, item.fontSize)}px`,
-      fontFamily: font.mono,
-      color: 'transparent',
-      background: 'transparent',
-      border: 'none',
-      outline: 'none',
-      resize: 'none',
-      overflow: 'hidden',
-      lineHeight: 1,
-      padding: 0,
-      margin: 0,
-      cursor: 'text',
-      whiteSpace: 'pre',
-    }),
-  }
+  // On mobile the canvas is CSS-scaled: width:100vw but pixel width=canvasW
+  // The overlay must scale the same way so text positions line up
+  const cssScale = (isMobile && canvasW > 0) ? window.innerWidth / canvasW : 1
 
   return (
-    <div style={s.root}>
-      {/* Thumbnail sidebar — desktop only */}
-      <div style={s.sidebar}>
-        {thumbnails.map(({ pageNum, dataUrl }) => (
-          <div
-            key={pageNum}
-            style={s.thumb(pageNum === currentPage)}
-            onClick={() => setCurrentPage(pageNum)}
-          >
-            <img src={dataUrl} alt={`Page ${pageNum}`} style={s.thumbImg} />
-            <span style={s.thumbLabel}>{pageNum}</span>
-          </div>
-        ))}
-      </div>
+    <div style={{ display:'flex', height:'100%', background:colors.bg, fontFamily:font.family, overflow:'hidden' }}>
 
-      {/* Main viewer */}
-      <div style={s.main}>
-        {/* Viewer toolbar */}
-        <div style={s.toolbar}>
-          <button
-            style={s.iconBtn}
+      {/* Thumbnail sidebar — desktop only */}
+      {!isMobile && (
+        <div style={{ width:'112px', minWidth:'112px', background:colors.surface, borderRight:`1px solid ${colors.border}`, overflowY:'auto', display:'flex', flexDirection:'column', gap:spacing[2], padding:spacing[2] }}>
+          {thumbnails.map(({ pageNum, dataUrl }) => (
+            <div key={pageNum}
+              onClick={() => setCurrentPage(pageNum)}
+              style={{ cursor:'pointer', borderRadius:radius.sm, border:`2px solid ${pageNum === currentPage ? colors.accent : colors.border}`, overflow:'hidden', background:colors.bg, position:'relative' }}>
+              <img src={dataUrl} alt={`Page ${pageNum}`} style={{ width:'100%', display:'block' }} />
+              <span style={{ position:'absolute', bottom:0, left:0, right:0, textAlign:'center', fontSize:'10px', color:colors.textMuted, background:colors.overlay, padding:'2px 0' }}>{pageNum}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Main */}
+      <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', minWidth:0 }}>
+
+        {/* Toolbar */}
+        <div style={{ display:'flex', alignItems:'center', gap:spacing[2], padding:isMobile ? `0 ${spacing[3]}` : `0 ${spacing[4]}`, height:'48px', background:colors.surface, borderBottom:`1px solid ${colors.border}`, flexShrink:0, overflowX:'auto', scrollbarWidth:'none' }}>
+          <button aria-label="Prev" disabled={currentPage <= 1}
             onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-            disabled={currentPage <= 1}
-            aria-label="Previous page"
-          >
+            style={{ background:'none', border:'none', cursor:'pointer', color:colors.text, display:'flex', alignItems:'center', justifyContent:'center', minWidth:'44px', height:'44px', borderRadius:radius.sm }}>
             <ChevronLeft size={20} />
           </button>
 
-          <input
-            style={s.pageInput}
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={pageCount}
-            value={currentPage}
-            onChange={e => {
-              const n = parseInt(e.target.value)
-              if (!isNaN(n)) setCurrentPage(Math.max(1, Math.min(n, pageCount)))
-            }}
-          />
-          <span style={s.pageOf}>/ {pageCount}</span>
+          <input type="number" inputMode="numeric" min={1} max={pageCount} value={currentPage}
+            onChange={e => { const n = parseInt(e.target.value); if (!isNaN(n)) setCurrentPage(Math.max(1, Math.min(n, pageCount))) }}
+            style={{ width:'48px', textAlign:'center', background:colors.inputBg, border:`1px solid ${colors.border}`, color:colors.text, borderRadius:radius.sm, fontSize:'16px', fontFamily:font.family, height:'36px', padding:`0 ${spacing[1]}` }} />
+          <span style={{ fontSize:font.size.base, color:colors.textMuted, whiteSpace:'nowrap', flexShrink:0 }}>/ {pageCount}</span>
 
-          <button
-            style={s.iconBtn}
+          <button aria-label="Next" disabled={currentPage >= pageCount}
             onClick={() => setCurrentPage(p => Math.min(pageCount, p + 1))}
-            disabled={currentPage >= pageCount}
-            aria-label="Next page"
-          >
+            style={{ background:'none', border:'none', cursor:'pointer', color:colors.text, display:'flex', alignItems:'center', justifyContent:'center', minWidth:'44px', height:'44px', borderRadius:radius.sm }}>
             <ChevronRight size={20} />
           </button>
 
-          <div style={{ flex: 1, minWidth: spacing[2] }} />
+          <div style={{ flex:1 }} />
 
-          <button style={s.iconBtn} onClick={zoomOut} aria-label="Zoom out">
+          <button aria-label="Zoom out" onClick={zoomOut}
+            style={{ background:'none', border:'none', cursor:'pointer', color:colors.text, display:'flex', alignItems:'center', justifyContent:'center', minWidth:'44px', height:'44px', borderRadius:radius.sm }}>
             <ZoomOut size={20} />
           </button>
-          <span style={s.scaleLabel}>{Math.round(scale * 100)}%</span>
-          <button style={s.iconBtn} onClick={zoomIn} aria-label="Zoom in">
+          <span style={{ fontSize:font.size.base, color:colors.textMuted, minWidth:'44px', textAlign:'center', flexShrink:0 }}>{Math.round(scale * 100)}%</span>
+          <button aria-label="Zoom in" onClick={zoomIn}
+            style={{ background:'none', border:'none', cursor:'pointer', color:colors.text, display:'flex', alignItems:'center', justifyContent:'center', minWidth:'44px', height:'44px', borderRadius:radius.sm }}>
             <ZoomIn size={20} />
           </button>
         </div>
 
-        {/* Canvas + text layer */}
-        <div style={s.canvasWrapper}>
-          <div style={s.canvasContainer}>
-            <canvas ref={mainCanvasRef} style={s.canvas} />
+        {/* Canvas area */}
+        <div style={{ flex:1, overflow:'auto', display:'flex', justifyContent:'center', alignItems:'flex-start', padding: isMobile ? 0 : spacing[6], background:colors.bg, WebkitOverflowScrolling:'touch' }}>
 
-            {!readOnly && (
-              <div style={s.textOverlay}>
-                {textLayer.map((item, i) => {
-                  const editVal = textEdits[`${currentPage - 1}:${i}`]
+          {/* Container: sized to canvas pixels, overlay inside uses same coordinate space */}
+          <div style={{ position:'relative', flexShrink:0, width: isMobile ? `${window.innerWidth}px` : `${canvasW}px`, height: isMobile ? `${Math.round(canvasH * cssScale)}px` : `${canvasH}px`, boxShadow: isMobile ? 'none' : colors.shadow }}>
+
+            <canvas ref={canvasRef}
+              style={{ display:'block', width: isMobile ? `${window.innerWidth}px` : `${canvasW}px`, height: isMobile ? `${Math.round(canvasH * cssScale)}px` : `${canvasH}px` }} />
+
+            {/* Text overlay — only active when Edit Text panel is open */}
+            {!readOnly && textItems.length > 0 && (
+              <div style={{
+                position:        'absolute',
+                top:             0,
+                left:            0,
+                width:           `${canvasW}px`,
+                height:          `${canvasH}px`,
+                transformOrigin: 'top left',
+                transform:       `scale(${cssScale})`,
+                pointerEvents:   'auto',
+              }}>
+                {textItems.map((item, i) => {
+                  const key      = `${currentPage - 1}:${i}`
+                  const stored   = textEdits[key]
+                  const isEdited = stored !== undefined
+                  const val      = isEdited
+                    ? (typeof stored === 'object' ? stored.val : stored)
+                    : item.str
+
                   return (
                     <textarea
-                      key={i}
-                      style={{
-                        ...s.textItem(item),
-                        color: editVal !== undefined ? colors.accent : 'transparent',
-                        background: editVal !== undefined ? 'rgba(0,102,255,0.06)' : 'rgba(0,102,255,0)',
-                      }}
-                      value={editVal !== undefined
-                        ? (typeof editVal === 'object' ? editVal.val : editVal)
-                        : item.str}
-                      onChange={e =>
-                        onTextEditChange?.(`${currentPage - 1}:${i}`, e.target.value, item)
-                      }
-                      onFocus={() => {
-                        if (editVal === undefined)
-                          onTextEditChange?.(`${currentPage - 1}:${i}`, item.str, item)
-                      }}
+                      key={key}
+                      value={val}
                       rows={1}
                       spellCheck={false}
+                      onChange={e => onTextEditChange && onTextEditChange(key, e.target.value, item)}
+                      onFocus={() => {
+                        if (!isEdited && onTextEditChange) onTextEditChange(key, item.str, item)
+                      }}
+                      style={{
+                        position:    'absolute',
+                        left:        `${item.x}px`,
+                        top:         `${item.y}px`,
+                        width:       `${item.w}px`,
+                        minHeight:   `${item.h}px`,
+                        fontSize:    `${item.fs}px`,
+                        fontFamily:  'inherit',
+                        lineHeight:  1.2,
+                        padding:     '1px 2px',
+                        margin:      0,
+                        boxSizing:   'border-box',
+                        resize:      'none',
+                        overflow:    'hidden',
+                        whiteSpace:  'pre-wrap',
+                        wordBreak:   'break-word',
+                        borderRadius:'2px',
+                        border:      isEdited
+                          ? `1.5px solid ${colors.accent}`
+                          : '1.5px solid rgba(0,102,255,0.35)',
+                        background:  isEdited
+                          ? 'rgba(0,102,255,0.15)'
+                          : 'rgba(0,102,255,0.07)',
+                        color:       '#000000',
+                        outline:     'none',
+                        cursor:      'text',
+                        zIndex:      10,
+                        pointerEvents: 'auto',
+                        WebkitUserSelect: 'text',
+                        userSelect:  'text',
+                        touchAction: 'manipulation',
+                      }}
                     />
                   )
                 })}
