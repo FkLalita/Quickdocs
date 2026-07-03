@@ -1,7 +1,6 @@
 import SignPanel from '../components/tools/SignPanel'
 import ProtectPanel from '../components/tools/ProtectPanel'
 import UnlockPanel from '../components/tools/UnlockPanel'
-import EditTextPanel from '../components/tools/EditTextPanel'
 import ImageToPdfPanel from '../components/tools/ImageToPdfPanel'
 import PdfToImagesPanel from '../components/tools/PdfToImagesPanel'
 import ImageCompressPanel from '../components/tools/ImageCompressPanel'
@@ -11,18 +10,18 @@ import MergePanel from '../components/tools/MergePanel'
 import { useLocation } from 'react-router-dom'
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { useDropzone } from 'react-dropzone'
-import { AlignLeft, Camera, CheckCircle, Download, Droplets, FileText, Hash, Image, Layers, Lock, Minimize2, Moon, PenTool, QrCode, RotateCw, ScanText, Scissors, Sun, Undo2, Unlock, Upload, X } from 'lucide-react'
+import { AlignLeft, Camera, Download, Droplets, FileText, Hash, Image, Layers, Lock, Minimize2, Moon, PenTool, QrCode, RotateCw, ScanText, Scissors, Sun, Undo2, Unlock, Upload } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 import { useIsMobile } from '../hooks/useMediaQuery'
 import PdfViewer from '../components/PdfViewer'
-import PdfTextEditor from '../components/PdfTextEditor'
+import { PdfEditor } from '../editor/PdfEditor'
 import ToolPanel from '../components/ToolPanel'
 import { useWorker } from '../hooks/useWorker'
 import { safeBuffer } from '../hooks/useSafeBuffer'
 
 // ── Worker factories ───────────────────────────────────────────────────────────
 
-  new Worker('/workers/mupdf.worker.js')
+new Worker('/workers/mupdf.worker.js')
 
 // ── Tool registry ─────────────────────────────────────────────────────────────
 const TOOLS = [
@@ -35,7 +34,6 @@ const TOOLS = [
   { id: 'sign', label: 'Sign', icon: PenTool },
   { id: 'protect', label: 'Protect', icon: Lock },
   { id: 'unlock', label: 'Unlock', icon: Unlock },
-  { id: 'editText', label: 'Edit Text', icon: FileText },
   { id: 'imageToPdf', label: 'Image to PDF', icon: Image },
   { id: 'pdfToImages', label: 'PDF to Images', icon: Image },
   { id: 'ocr', label: 'OCR', icon: ScanText, ownPage: true },
@@ -43,6 +41,7 @@ const TOOLS = [
   { id: 'imageCompress', label: 'Img Compress', icon: Minimize2 },
   { id: 'qrCode', label: 'QR Code', icon: QrCode },
   { id: 'wordCount', label: 'Word Count', icon: AlignLeft },
+  { id: 'editText', label: 'Edit Text', icon: FileText, editText: true },
 ]
 
 function downloadBytes(bytes, filename) {
@@ -78,10 +77,9 @@ export default function Editor() {
   const [fileName, setFileName] = useState('document.pdf')
   const [busy, setBusy] = useState(false)
   const [busyMsg, setBusyMsg] = useState('')
+  const [editTextMode, setEditTextMode] = useState(false)
   const [opQueue, setOpQueue] = useState([])
   const [activePanel, setActivePanel] = useState(null)
-  const [textEdits,  setTextEdits]  = useState({})
-  const [editTextMode, setEditTextMode] = useState(false)
 
   const viewerRef = useRef(null)
   const activeTool = TOOLS.find(t => t.id === activePanel)
@@ -96,7 +94,6 @@ export default function Editor() {
       setPdfBytes(new Uint8Array(e.target.result))
       setHistory([])
       setOpQueue([])
-      setTextEdits({})
     }
     reader.readAsArrayBuffer(file)
   }, [])
@@ -132,13 +129,13 @@ export default function Editor() {
       console.log('[runOp]', op, 'sending bytes:', freshBytes.byteLength, 'first4:', freshBytes[0], freshBytes[1], freshBytes[2], freshBytes[3])
       const result = await pdflibWorker.call(op, { ...payload, buffer: freshBytes })
       if (result?.unsupported) { alert(result.reason); return }
-      if (result?.error)       { alert(`Error: ${result.error}`); return }
+      if (result?.error) { alert(`Error: ${result.error}`); return }
       // Worker returns ArrayBuffer — wrap in Uint8Array
       const next = result instanceof ArrayBuffer
         ? new Uint8Array(result)
         : result instanceof Uint8Array
-        ? result
-        : new Uint8Array(Object.values(result))
+          ? result
+          : new Uint8Array(Object.values(result))
       console.log('[runOp]', op, 'result bytes:', next.byteLength, 'first4:', next[0], next[1], next[2], next[3])
       setPdfBytes(next)
       setOpQueue(q => [...q, { id: Date.now(), label }])
@@ -154,21 +151,21 @@ export default function Editor() {
     setBusyMsg('Splitting PDF…')
     try {
       const freshBytes = safeBuffer(pdfBytes)
-      const results    = await pdflibWorker.call('split', { buffer: freshBytes, ranges })
+      const results = await pdflibWorker.call('split', { buffer: freshBytes, ranges })
       // results is ArrayBuffer[] — one per range
       const parts = Array.isArray(results) ? results : [results]
       if (!parts.length) { alert('No pages matched those ranges.'); return }
       const baseName = fileName.replace(/\.pdf$/i, '')
       parts.forEach((buf, i) => {
         const bytes = buf instanceof ArrayBuffer ? new Uint8Array(buf) : new Uint8Array(Object.values(buf))
-        const blob  = new Blob([bytes], { type: 'application/pdf' })
-        const url   = URL.createObjectURL(blob)
-        const a     = Object.assign(document.createElement('a'), { href: url, download: `${baseName}-part${i + 1}.pdf` })
+        const blob = new Blob([bytes], { type: 'application/pdf' })
+        const url = URL.createObjectURL(blob)
+        const a = Object.assign(document.createElement('a'), { href: url, download: `${baseName}-part${i + 1}.pdf` })
         a.click()
         URL.revokeObjectURL(url)
       })
       setOpQueue(q => [...q, { id: Date.now(), label: `Split → ${parts.length} file${parts.length > 1 ? 's' : ''}` }])
-    } catch(e) {
+    } catch (e) {
       alert(`Split failed: ${e.message}`)
     } finally {
       setBusy(false)
@@ -419,10 +416,10 @@ export default function Editor() {
             return (
               <button
                 key={tool.id}
-                style={s.toolBtn(activePanel === tool.id)}
+                style={s.toolBtn(activePanel === tool.id || (tool.editText && editTextMode))}
                 onClick={() => {
                   if (!pdfBytes && tool.id !== 'imageToPdf' && tool.id !== 'passport') return
-                  if (tool.id === 'editText') { setEditTextMode(true); return }
+                  if (tool.editText) { setEditTextMode(true); return }
                   if (!tool.ownPage) openPanel(tool.id)
                 }}
                 disabled={busy}
@@ -475,24 +472,27 @@ export default function Editor() {
               {isMobile ? 'Tap to browse' : 'Drag & drop or click to browse'}
             </span>
           </div>
-        ) : (
-          <PdfViewer
-            ref={viewerRef}
+        ) : editTextMode ? (
+          <PdfEditor
             pdfBytes={pdfBytes}
-            textEdits={textEdits}
-            onTextEditChange={(key, val, meta) => {
-              // val may be a string (from onChange) or already {val,meta}
-              const stored = typeof val === 'object' && val?.val !== undefined
-                ? val
-                : { val, meta }
-              setTextEdits(prev => ({ ...prev, [key]: stored }))
+            colors={colors}
+            font={font}
+            spacing={spacing}
+            radius={radius}
+            onCancel={() => setEditTextMode(false)}
+            onSave={(resultBytes) => {
+              snapshot()
+              setPdfBytes(resultBytes)
+              setOpQueue(q => [...q, { id: Date.now(), label: 'Edit text' }])
+              setEditTextMode(false)
             }}
-            readOnly={!editTextMode}
           />
+        ) : (
+          <PdfViewer ref={viewerRef} pdfBytes={pdfBytes} readOnly={true} />
         )}
 
         {/* Op queue */}
-        {opQueue.length > 0 && !editTextMode && (
+        {opQueue.length > 0 && (
           <div style={s.opQueue}>
             {opQueue.map(op => (
               <span key={op.id} style={s.chip}>{op.label}</span>
@@ -500,101 +500,7 @@ export default function Editor() {
           </div>
         )}
 
-        {/* Floating edit bar — appears when text edit mode is active */}
-        {editTextMode && (
-          <div style={{
-            position:       'fixed',
-            bottom:         0,
-            left:           0,
-            right:          0,
-            background:     colors.surface,
-            borderTop:      `2px solid ${colors.accent}`,
-            padding:        `${spacing[3]} ${spacing[4]}`,
-            display:        'flex',
-            alignItems:     'center',
-            gap:            spacing[3],
-            zIndex:         200,
-            boxShadow:      '0 -4px 24px rgba(0,0,0,0.18)',
-            paddingBottom:  'calc(env(safe-area-inset-bottom) + 12px)',
-          }}>
-            <div style={{ flex: 1 }}>
-              <span style={{ fontSize: font.size.base, color: colors.text, fontWeight: font.weight.semibold }}>
-                Text Edit Mode
-              </span>
-              {Object.keys(textEdits).length > 0 && (
-                <span style={{ marginLeft: spacing[2], fontSize: font.size.sm, color: colors.accent }}>
-                  {Object.keys(textEdits).length} change{Object.keys(textEdits).length > 1 ? 's' : ''}
-                </span>
-              )}
-            </div>
 
-            <button
-              style={{
-                background:   'none',
-                border:       `1px solid ${colors.border}`,
-                color:        colors.textMuted,
-                borderRadius: radius.md,
-                minHeight:    '44px',
-                padding:      `0 ${spacing[4]}`,
-                fontSize:     font.size.base,
-                fontFamily:   font.family,
-                cursor:       'pointer',
-                display:      'flex',
-                alignItems:   'center',
-                gap:          spacing[2],
-              }}
-              onClick={() => {
-                setTextEdits({})
-                setEditTextMode(false)
-              }}
-            >
-              <X size={16} /> Discard
-            </button>
-
-            <button
-              style={{
-                background:   Object.keys(textEdits).length > 0 ? colors.accent : colors.border,
-                border:       'none',
-                color:        '#fff',
-                borderRadius: radius.md,
-                minHeight:    '44px',
-                padding:      `0 ${spacing[4]}`,
-                fontSize:     font.size.base,
-                fontFamily:   font.family,
-                fontWeight:   font.weight.semibold,
-                cursor:       Object.keys(textEdits).length > 0 ? 'pointer' : 'not-allowed',
-                display:      'flex',
-                alignItems:   'center',
-                gap:          spacing[2],
-              }}
-              disabled={busy || Object.keys(textEdits).length === 0}
-              onClick={() => {
-                const edits = Object.entries(textEdits).map(([key, stored]) => {
-                  const [pageIndex] = key.split(':').map(Number)
-                  const meta = typeof stored === 'object' ? stored.meta : {}
-                  const val  = typeof stored === 'object' ? stored.val  : stored
-                  return {
-                    pageIndex,
-                    x:         meta.x        || 0,
-                    y:         meta.y        || 0,
-                    width:     meta.w        || meta.width  || 100,
-                    height:    meta.h        || meta.height || 20,
-                    newText:   val,
-                    fontSize:  meta.fs       || meta.fontSize || 12,
-                    fontColor: '#000000',
-                  }
-                })
-                if (!edits.length) return
-                runOp('editText', { edits }, `Edit text (${edits.length} block${edits.length > 1 ? 's' : ''})`)
-                setTextEdits({})
-                setEditTextMode(false)
-              }}
-            >
-              <CheckCircle size={16} />
-              Apply {Object.keys(textEdits).length > 0 ? `(${Object.keys(textEdits).length})` : ''}
-            </button>
-          </div>
-        )}
 
         {/* Busy overlay */}
         {busy && (
@@ -620,10 +526,6 @@ export default function Editor() {
             runOp={runOp}
             runSplit={runSplit}
             busy={busy}
-            editTextMode={editTextMode}
-            setEditTextMode={setEditTextMode}
-            textEdits={textEdits}
-            setTextEdits={setTextEdits}
             pdflibWorker={pdflibWorker}
             mupdfWorker={mupdfWorker}
             onClose={closePanel}
@@ -650,12 +552,10 @@ export default function Editor() {
 // ── ActiveToolContent (same switch, now passes isMobile) ──────────────────────
 function ActiveToolContent({
   toolId, pdfBytes, fileName, runOp, runSplit, busy,
-  editTextMode, setEditTextMode,
-  textEdits, setTextEdits,
   mupdfWorker, onClose,
   colors, font, radius, spacing, transition, isMobile,
 }) {
-  const shared = { pdfBytes, runOp, runSplit, busy, onClose, colors, font, radius, spacing, transition, isMobile, editTextMode, setEditTextMode }
+  const shared = { pdfBytes, runOp, runSplit, busy, onClose, colors, font, radius, spacing, transition, isMobile }
 
   switch (toolId) {
     case 'merge': return <MergePanel         {...shared} fileName={fileName} />
@@ -666,7 +566,6 @@ function ActiveToolContent({
     case 'sign': return <SignPanel          {...shared} />
     case 'protect': return <ProtectPanel       {...shared} />
     case 'unlock': return <UnlockPanel        {...shared} />
-    case 'editText': return <EditTextPanel pdfBytes={pdfBytes} runOp={runOp} busy={busy} textEdits={textEdits} setTextEdits={setTextEdits} editTextMode={editTextMode} setEditTextMode={setEditTextMode} onClose={onClose} colors={colors} font={font} radius={radius} spacing={spacing} />
     case 'imageToPdf': return <ImageToPdfPanel    {...shared} />
     case 'pdfToImages': return <PdfToImagesPanel pdfBytes={pdfBytes} mupdfWorker={mupdfWorker} busy={busy} colors={colors} font={font} radius={radius} spacing={spacing} />
     case 'imageCompress': return <ImageCompressPanel mupdfWorker={mupdfWorker} colors={colors} font={font} radius={radius} spacing={spacing} />

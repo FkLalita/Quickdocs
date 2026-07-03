@@ -153,6 +153,13 @@ async function embedSignature({ buffer, signatureDataUrl, pageIndex, x, y, width
 }
 
 async function editText({ buffer, edits }) {
+  // Validate every edit has required numeric fields
+  for (const e of edits) {
+    if (typeof e.pdfX !== 'number' || isNaN(e.pdfX) ||
+        typeof e.pdfBaseline !== 'number' || isNaN(e.pdfBaseline)) {
+      throw new Error('Invalid edit coords: ' + JSON.stringify(e))
+    }
+  }
   const doc   = await loadDoc(buffer)
   const font  = await doc.embedFont(StandardFonts.Helvetica)
   const pages = doc.getPages()
