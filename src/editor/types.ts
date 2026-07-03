@@ -75,6 +75,8 @@ export interface Paragraph {
   indent: number
   // Raw text for fast editing — spans are rebuilt on reflow
   rawText: string
+  // Original text at import time, never mutated — used to diff for export
+  origRawText: string
   // Fallback style used before first layout pass populates lines/spans
   defaultFont: FontDescriptor
   defaultFontSize: number

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef } from 'react'
 import { useEditorStore } from './store'
 import { importPDF } from './pdfImporter'
-import { exportToPDF } from './exportEngine'
 import { reflowFrom } from './layoutEngine'
 import { PageCanvas } from './components/PageCanvas'
 import { Download, Undo2, Redo2, ZoomIn, ZoomOut, Type, MousePointer } from 'lucide-react'
@@ -67,15 +66,72 @@ export const PdfEditor: React.FC<Props> = ({ pdfBytes, onSave, onCancel, colors,
 
   const handleExport = useCallback(async () => {
     setSaving(true)
+    setError('')
     try {
-      const bytes = await exportToPDF(sceneGraph)
-      onSave(bytes)
+      // Find paragraphs actually changed since import — only these get sent for
+      // font-preserving redaction. Untouched pages/paragraphs never move.
+      const changed = Array.from(sceneGraph.paragraphs.values())
+        .filter(p => p.rawText !== p.origRawText)
+
+      if (!changed.length) {
+        // Nothing edited — hand back the original bytes untouched
+        onSave(pdfBytes)
+        return
+      }
+
+      // Group edits by page
+      const byPage = new Map<number, typeof changed>()
+      for (const p of changed) {
+        const arr = byPage.get(p.pageIndex) || []
+        arr.push(p)
+        byPage.set(p.pageIndex, arr)
+      }
+
+      const WORKER_URL = (import.meta as any).env.VITE_PDF_WORKER_URL || ''
+      if (!WORKER_URL) throw new Error('Server URL not configured. Set VITE_PDF_WORKER_URL in your .env file.')
+
+      // Start from the ORIGINAL untouched bytes — server edits are applied
+      // page by page, in place, on top of this same document.
+      let currentBase64 = btoa(String.fromCharCode(...pdfBytes))
+
+      for (const [pageIndex, paras] of byPage.entries()) {
+        const edits = paras.map(p => {
+          const line = p.lines[0]
+          const span = line?.spans[0]
+          return {
+            x: p.bbox.x,
+            y: p.bbox.y,
+            w: p.bbox.w,
+            h: p.bbox.h,
+            old_text: p.origRawText,
+            new_text: p.rawText,
+            font_size: span?.fontSize ?? p.defaultFontSize,
+            color: [
+              span?.color.r ?? p.defaultColor.r,
+              span?.color.g ?? p.defaultColor.g,
+              span?.color.b ?? p.defaultColor.b,
+            ],
+          }
+        })
+
+        const resp = await fetch(`${WORKER_URL}/edit-text`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pdfBase64: currentBase64, pageIndex, edits }),
+        })
+        const data = await resp.json()
+        if (data.error) throw new Error(data.error)
+        currentBase64 = data.pdfBase64
+      }
+
+      const finalBytes = Uint8Array.from(atob(currentBase64), c => c.charCodeAt(0))
+      onSave(finalBytes)
     } catch (e: any) {
       setError(e.message)
     } finally {
       setSaving(false)
     }
-  }, [sceneGraph, onSave])
+  }, [sceneGraph, onSave, pdfBytes])
 
   const totalH = sceneGraph.pages.reduce((s, p) => s + p.height * zoom + PAGE_GAP, PAGE_GAP)
 

@@ -132,6 +132,7 @@ export function makeParagraph(
     bbox,
     pageIndex,
     rawText: text,
+    origRawText: text,
     spacing: { before: 0, after: fontSize * 0.2, line: 1.2 },
     alignment: 'left',
     indent: 0,
