@@ -238,7 +238,43 @@ export function relayoutSingleParagraph(paragraph: Paragraph): Paragraph {
 
   const startX = para.bbox.x
   const startY = para.bbox.y
-  const maxW = para.bbox.w || 200   // fall back to a sane width if bbox got zeroed
+
+  // Most paragraphs extracted from a PDF are really a single LINE (a name,
+  // a title, one bullet). These must NEVER wrap into multiple lines during
+  // editing — wrapping grows the bbox downward and, on export, the taller
+  // redaction rect swallows whatever real content sits just below it.
+  // Instead: keep it one line and let the width grow/shrink with the text.
+  const wasSingleLine = paragraph.lines.length <= 1
+
+  if (wasSingleLine) {
+    const text = para.rawText
+    const width = measureText(text, family, fontSize)
+    const lineId = uuid()
+    const spanId = uuid()
+    const line: TextLine = {
+      id: lineId,
+      baseline: startY + lineH * 0.8,
+      lineGap: lineH * 0.2,
+      bbox: { x: startX, y: startY, w: width, h: lineH },
+      spans: [{
+        id: spanId,
+        text,
+        font: font!,
+        fontSize,
+        color,
+        direction: text.match(/[\u0591-\u07FF]/) ? 'rtl' : 'ltr',
+        script: detectScriptFromText(text) as any,
+        glyphs: computeGlyphs(text, family, fontSize),
+      }],
+    }
+    para.lines = [line]
+    para.bbox = { x: startX, y: startY, w: width, h: lineH }
+    return para
+  }
+
+  // Genuine multi-line paragraphs (rare — body text blocks) still wrap
+  // within their original width, same as before.
+  const maxW = para.bbox.w || 200
 
   const { lines: rawLines } = breakTextIntoLines(
     para.rawText,
